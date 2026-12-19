@@ -3,6 +3,8 @@
 
 [![HarvardX](https://img.shields.io/badge/HarvardX-PH125.9x%20Data%20Science%20Capstone-A51C30?style=flat&logo=edx&logoColor=white)](https://www.edx.org/certificates/professional-certificate/harvardx-data-science)
 [![R Fraud Detection CI](https://github.com/HAMED-PAYANDA/credit-card-fraud-ml-r/actions/workflows/r-ci.yml/badge.svg)](https://github.com/HAMED-PAYANDA/credit-card-fraud-ml-r/actions/workflows/r-ci.yml)
+![Capstone Project](https://img.shields.io/badge/PH125.9x-Capstone_Project-A51C30?style=flat)
+![Capstone Project](https://img.shields.io/badge/Project-Capstone_Project-0466C8?style=flat)
 ![R Version](https://img.shields.io/badge/R-4.6.2-276DC3?style=flat&logo=r&logoColor=white)
 ![Tidyverse](https://img.shields.io/badge/Tidyverse-2.0.0-1A162D?style=flat&logo=tidyverse&logoColor=white)
 ![ggplot2](https://img.shields.io/badge/Visualization-ggplot2_4.0.5-276DC3?style=flat&logo=r&logoColor=white)
