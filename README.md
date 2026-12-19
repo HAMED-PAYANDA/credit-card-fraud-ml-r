@@ -48,22 +48,22 @@ This project builds a reproducible, leakage-free **Credit Card Fraud Detection**
 ### 1. End-to-End RStudio Pipeline, PDF Compilation & Validation PR Curves
 *RStudio session showing successful LaTeX PDF compilation (`credit_card_fraud_report.pdf`) alongside multi-model Validation Precision-Recall curves (Tuned XGBoost `PR-AUC = 0.855` vs. Isolation Forest `0.225`).*
 
-![RStudio Pipeline and Validation PR Curves](assets/demo1.jpg)
+![RStudio Pipeline and Validation PR Curves](demo1.jpg)
 
 ### 2. Leakage-Free EDA: Top 6 PCA Feature Separability (Training Set)
 *Density distributions for `V17`, `V14`, `V12`, `V10`, `V16`, and `V3` illustrating heavy left-tail fraud shifts and non-linear overlap motivating tree ensembles.*
 
-![Top 6 PCA Feature Separability](assets/demo2.jpg)
+![Top 6 PCA Feature Separability](demo2.jpg)
 
 ### 3. Validation Threshold Calibration (F1-Optimal vs. 10:1 Cost-Optimal)
 *Precision, Recall, and F1 sweep on `val_set` locking in the F1-optimal cutoff (`0.48`, dashed blue) and the 10:1 cost-sensitive cutoff (`0.07`, dotted red) prior to hold-out testing.*
 
-![XGBoost Threshold Trade-Off Curve](assets/demo3.png)
+![XGBoost Threshold Trade-Off Curve](demo3.png)
 
 ### 4. Final Hold-Out Model Feature Importance (XGBoost Gain)
 *Top 15 predictors ranked by relative split gain on the refitted 80% `dev_set` model, led by `V14`, `V10`, `V12`, `V17`, and the engineered `log_amount` feature.*
 
-![Top 15 XGBoost Features by Gain](assets/demo4.png)
+![Top 15 XGBoost Features by Gain](demo4.png)
 
 ---
 
