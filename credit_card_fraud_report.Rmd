@@ -1,0 +1,416 @@
+---
+title: "Credit Card Fraud Detection Under Severe Class Imbalance"
+subtitle: "HarvardX PH125.9x Data Science Capstone — Capstone Project"
+author: "HAMED PAYANDA"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output:
+  pdf_document:
+    toc: true
+    toc_depth: 2
+    number_sections: true
+    fig_caption: true
+    latex_engine: pdflatex
+geometry: margin=0.9in
+fontsize: 10.5pt
+header-includes:
+  - \usepackage{booktabs}
+  - \usepackage{float}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo      = FALSE,
+  warning   = FALSE,
+  message   = FALSE,
+  fig.align = "center",
+  fig.pos   = "H",
+  out.width = "92%"
+)
+
+if (!require(tidyverse))  install.packages("tidyverse",  repos = "[https://cloud.r-project.org](https://cloud.r-project.org)")
+if (!require(scales))     install.packages("scales",     repos = "[https://cloud.r-project.org](https://cloud.r-project.org)")
+if (!require(knitr))      install.packages("knitr",      repos = "[https://cloud.r-project.org](https://cloud.r-project.org)")
+if (!require(kableExtra)) install.packages("kableExtra", repos = "[https://cloud.r-project.org](https://cloud.r-project.org)")
+
+suppressPackageStartupMessages({
+  library(tidyverse)
+  library(scales)
+  library(knitr)
+  library(kableExtra)
+})
+
+# Load precomputed results if available; otherwise execute full pipeline for reproducibility
+rds_path <- file.path("data", "cyo_report_results.rds")
+if (file.exists(rds_path)) {
+  res <- readRDS(rds_path)
+  list2env(res, envir = knitr::knit_global())
+} else {
+  source("credit_card_fraud.R", local = knitr::knit_global())
+  assign(
+    "train_eda",
+    train_set %>% select(Class_factor, log_amount, hour_of_day, all_of(top6_features)),
+    envir = knitr::knit_global()
+  )
+}
+
+# Pre-format key summary metrics for clean inline reporting
+n_clean_rows  <- n_raw_rows - n_dup_total
+n_clean_fraud <- sum(split_summary$Frauds)
+clean_rate    <- n_clean_fraud / n_clean_rows
+
+f1_test_row   <- final_test_results[2, ]
+cost_test_row <- final_test_results[3, ]
+
+cost_at_f1    <- 10L * f1_test_row$FN   + f1_test_row$FP
+cost_at_opt   <- 10L * cost_test_row$FN + cost_test_row$FP
+fpr_at_f1     <- f1_test_row$FP / (f1_test_row$FP + f1_test_row$TN)
+```
+
+\newpage
+
+# Introduction and Executive Summary
+
+## Background and Dataset Description
+
+Electronic payment networks process millions of card transactions daily, yet only a tiny fraction are fraudulent. Automated fraud detection is therefore a classic **extreme class-imbalance binary classification problem** where missed fraud causes direct financial loss while excessive false alerts erode cardholder trust and inflate manual review costs.
+
+This project analyzes the publicly available **ULB Machine Learning Group Credit Card Fraud dataset** (hosted on Kaggle as `mlg-ulb/creditcardfraud` and automatically downloaded in the companion script via the official **OpenML ID 1597** mirror). The dataset records **`r comma(n_raw_rows)` European cardholder transactions** occurring over a two-day period in September 2013, containing **`r sum(split_summary$Frauds) + n_dup_fraud` fraudulent transactions (`r percent((sum(split_summary$Frauds) + n_dup_fraud) / n_raw_rows, accuracy = 0.001)`)**. To protect cardholder privacy, 28 numerical predictors (`V1` through `V28`) were pre-transformed via Principal Component Analysis (PCA). Only three columns remain in original units:
+
+* **`Time`:** Seconds elapsed between each transaction and the first transaction in the dataset (spanning 48 hours).
+* **`Amount`:** Transaction value in Euros (EUR), heavily right-skewed.
+* **`Class`:** Binary target (`1` = Fraud, `0` = Genuine).
+
+## Project Objective and Why Accuracy Fails
+
+The objective is to build, benchmark, and calibrate machine learning models that go beyond standard linear/logistic regression to maximize fraud detection accuracy on unseen transactions without data leakage. Under a `r percent(clean_rate, accuracy = 0.001)` fraud prevalence, **raw classification accuracy is misleading**: a trivial classifier that labels every transaction "Genuine" achieves **99.83% accuracy** while missing **100% of fraud**. Accordingly, **Area Under the Precision-Recall Curve (PR-AUC / AUPRC)** serves as our primary model selection metric, complemented by **ROC-AUC**, **Precision**, **Recall**, **F1-score**, and an **asymmetric business cost metric** penalizing missed frauds $10\times$ more heavily than false alerts.
+
+## Executive Summary of Key Steps and Results
+
+1. **Leakage-Free Data Cleaning & Splitting:** Auditing the raw data uncovered **`r comma(n_dup_total)` exact duplicate rows (`r n_dup_fraud` fraudulent)**. Removing duplicates *before* partitioning yielded **`r comma(n_clean_rows)` unique transactions (`r n_clean_fraud` frauds)**, divided via stratified sampling into **60% Training**, **20% Validation**, and a **strictly locked 20% Final Hold-Out Test set**.
+2. **Exploratory Analysis & Feature Engineering:** Conducted exclusively on `train_set`, revealing strong left-tail separability in PCA components (`V17`, `V14`, `V12`, `V10`, `V16`, `V3`), right-skewed bimodal fraud amounts, and distinct diurnal timing patterns—motivating per-row engineered features (`log_amount` and `hour_of_day`).
+3. **Five-Model Benchmark Across Four Paradigms:** Compared Logistic Regression (linear baseline), Isolation Forest (unsupervised anomaly detection), Unweighted Random Forest, Class-Weighted Random Forest (`ranger`), and Tuned Gradient Boosted Trees (`xgboost`).
+4. **Final Hold-Out Performance:** Refitting the winning **XGBoost** model (`max_depth = ` `r best_xgb_cfg$max_depth`, `scale_pos_weight = ` `r best_xgb_cfg$scale_pos_weight`, `nrounds = ` `r best_xgb_cfg$best_nrounds`) on the full 80% development set and evaluating it once on the locked hold-out test set (`r comma(split_summary$Rows[3])` rows, `r split_summary$Frauds[3]` frauds) achieved:
+   * **Final Hold-Out PR-AUC:** **`r sprintf("%.4f", f1_test_row$PR_AUC)`** (vs. `0.0017` random baseline) and **ROC-AUC:** **`r sprintf("%.4f", f1_test_row$ROC_AUC)`**.
+   * **At Validation F1-Optimal Threshold (`r sprintf("%.2f", thresh_f1)`):** Precision = **`r percent(f1_test_row$Precision, accuracy = 0.1)`**, Recall = **`r percent(f1_test_row$Recall, accuracy = 0.1)`**, **F1 = `r sprintf("%.3f", f1_test_row$F1)`** (`r f1_test_row$TP` frauds caught, only **`r f1_test_row$FP` false alerts** out of `r comma(f1_test_row$FP + f1_test_row$TN)` genuine transactions; `r percent(fpr_at_f1, accuracy = 0.001)` false positive rate).
+   * **At Validation 10:1 Cost-Optimal Threshold (`r sprintf("%.2f", thresh_cost)`):** Recall improves to **`r percent(cost_test_row$Recall, accuracy = 0.1)`** (`r cost_test_row$TP` frauds caught) with Precision = **`r percent(cost_test_row$Precision, accuracy = 0.1)`**, cutting asymmetric operational cost from **`r cost_at_f1`** to **`r cost_at_opt`**.
+
+---
+
+# Methods and Analysis
+
+## Data Acquisition, Cleaning, and Feature Engineering
+
+The companion script (`credit_card_fraud.R`) automatically downloads the dataset from the OpenML ID 1597 mirror into a relative `data/` directory, parses it cleanly, and confirms **zero missing values** across all 31 raw columns.
+
+A critical preprocessing finding was the presence of **`r comma(n_dup_total)` exact duplicate rows**, including **`r n_dup_fraud` duplicate fraud records**. If duplicates remain prior to splitting, identical fraud transactions can appear simultaneously in training and test sets, artificially inflating tree-model performance through memorization. Deduplicating first reduces the dataset to **`r comma(n_clean_rows)` unique transactions** (`r n_clean_fraud` fraudulent; `r percent(clean_rate, accuracy = 0.001)` prevalence).
+
+Two domain features were engineered strictly row-by-row (introducing zero cross-row leakage):
+
+* `log_amount = log1p(Amount)`: Compresses extreme positive skew in EUR transaction amounts (`max = ` `r comma(round(max(amount_summary$Max)))` EUR) while gracefully handling `0.00` EUR card-verification charges.
+* `hour_of_day = (Time %% 86400) / 3600`: Wraps elapsed seconds onto a 24-hour diurnal cycle to capture nighttime vs. daytime fraud concentration.
+
+## Stratified Split Strategy and Leakage Discipline
+
+Rather than a standard 90/10 split—which would leave fewer than 48 fraudulent transactions in the hold-out test set and create high variance in PR-AUC and recall estimates—we constructed a **stratified 60% / 20% / 20% partition** (`caret::createDataPartition`). This preserves `r split_summary$Frauds[2]` fraud cases in `val_set` for reliable hyperparameter and threshold tuning and `r split_summary$Frauds[3]` fraud cases in `test_set` for unbiased final evaluation.
+
+```{r split-table}
+split_summary %>%
+  mutate(Rows = comma(Rows), Frauds = comma(Frauds)) %>%
+  kable(
+    booktabs = TRUE,
+    align    = c("l", "r", "r", "r"),
+    caption  = "Stratified 60/20/20 Partition Summary After Exact Deduplication"
+  ) %>%
+  kable_styling(latex_options = c("striped", "hold_position"))
+```
+
+All exploratory plots, feature correlations, class weighting, hyperparameter sweeps, and threshold optimization were confined strictly to `train_set` and `val_set`. The final hold-out `test_set` remained locked until a single evaluation in Section 3.
+
+## Exploratory Data Analysis and Insights
+
+Inspecting `train_set` confirms both extreme imbalance and informative distributional differences between classes.
+
+```{r amount-table}
+amount_summary %>%
+  mutate(
+    Count  = comma(Count),
+    Mean   = sprintf("%.2f", Mean),
+    Median = sprintf("%.2f", Median),
+    SD     = sprintf("%.2f", SD),
+    IQR    = sprintf("%.2f", IQR),
+    P95    = sprintf("%.2f", P95),
+    Max    = comma(round(Max, 2))
+  ) %>%
+  kable(
+    booktabs  = TRUE,
+    col.names = c("Class", "Count", "Mean (EUR)", "Median", "SD", "IQR", "95th Pct", "Max"),
+    align     = c("l", rep("r", 7)),
+    caption   = "Training Set Transaction Amount Summary Statistics by Class (EUR)"
+  ) %>%
+  kable_styling(latex_options = c("striped", "hold_position"))
+```
+
+**Key EDA Insights:**
+
+* **Severe Imbalance:** Genuine transactions outnumber frauds by roughly **600 to 1** (`r comma(amount_summary$Count[1])` vs. `r amount_summary$Count[2]` in `train_set`), ruling out raw accuracy as an optimization target (Figure 1).
+* **Bimodal Fraud Amounts:** Fraudulent transactions exhibit a *lower* median (`r sprintf("%.2f", amount_summary$Median[2])` EUR vs. `r sprintf("%.2f", amount_summary$Median[1])` EUR for genuine) yet a *higher* mean (`r sprintf("%.2f", amount_summary$Mean[2])` EUR vs. `r sprintf("%.2f", amount_summary$Mean[1])` EUR) and double the 95th percentile (`r sprintf("%.2f", amount_summary$P95[2])` EUR vs. `r sprintf("%.2f", amount_summary$P95[1])` EUR). This reflects two real-world attack modes: small "card-testing" micro-charges near 1 EUR and larger cash-out purchases (Figure 2).
+* **Diurnal Timing Pattern:** Genuine transaction volume dips sharply during off-peak night hours (hours 1–7), whereas fraudulent activity remains disproportionately active overnight (Figure 3).
+* **Strong Non-Linear PCA Separability:** Point-biserial correlation ranking on `train_set` identifies **`r paste(top6_features, collapse = ", ")`** as the top six linear correlates (`|r|` ranging from `r sprintf("%.3f", feature_corrs$Abs_Corr[1])` for `V17` to `r sprintf("%.3f", feature_corrs$Abs_Corr[6])` for `V3`). Density plots reveal pronounced, heavy left-tail shifts for fraudulent transactions alongside non-Gaussian overlap near zero—strongly motivating tree ensembles capable of capturing multi-feature interactions (Figure 4).
+
+```{r eda-imbalance, fig.height=3.0, fig.cap="Severe class imbalance in the training partition (log10 y-axis)."}
+train_eda %>%
+  count(Class_factor) %>%
+  mutate(label = paste0(comma(n), " (", percent(n / sum(n), accuracy = 0.01), ")")) %>%
+  ggplot(aes(x = Class_factor, y = n, fill = Class_factor)) +
+  geom_col(width = 0.52, show.legend = FALSE) +
+  geom_text(aes(label = label), vjust = -0.45, fontface = "bold", size = 3.5) +
+  scale_y_log10(labels = comma, expand = expansion(mult = c(0, 0.18))) +
+  scale_fill_manual(values = c("Genuine" = "#2b6cb0", "Fraud" = "#c53030")) +
+  labs(x = "Transaction Class", y = "Transaction Count (log10 scale)") +
+  theme_minimal(base_size = 10)
+```
+
+```{r eda-amount-hour, fig.height=3.2, fig.cap="Distributions of engineered log transaction amount (left) and 24-hour cycle timing (right) in the training set."}
+p_amt <- train_eda %>%
+  ggplot(aes(x = log_amount, fill = Class_factor, color = Class_factor)) +
+  geom_density(alpha = 0.35, linewidth = 0.7) +
+  scale_fill_manual(values = c("Genuine" = "#2b6cb0", "Fraud" = "#c53030")) +
+  scale_color_manual(values = c("Genuine" = "#2b6cb0", "Fraud" = "#c53030")) +
+  labs(title = "Log Transaction Amount", x = "log(1 + Amount in EUR)",
+       y = "Density", fill = "Class", color = "Class") +
+  theme_minimal(base_size = 9.5) +
+  theme(legend.position = "bottom")
+
+p_hr <- train_eda %>%
+  ggplot(aes(x = hour_of_day, fill = Class_factor, color = Class_factor)) +
+  geom_density(alpha = 0.35, linewidth = 0.7) +
+  scale_x_continuous(breaks = seq(0, 24, 6)) +
+  scale_fill_manual(values = c("Genuine" = "#2b6cb0", "Fraud" = "#c53030")) +
+  scale_color_manual(values = c("Genuine" = "#2b6cb0", "Fraud" = "#c53030")) +
+  labs(title = "24-Hour Transaction Cycle", x = "Hour of Day",
+       y = "Density", fill = "Class", color = "Class") +
+  theme_minimal(base_size = 9.5) +
+  theme(legend.position = "bottom")
+
+gridExtra::grid.arrange(p_amt, p_hr, ncol = 2)
+```
+
+```{r eda-pca, fig.height=3.9, fig.cap="Class separability across the top six PCA components ranked by absolute training correlation."}
+train_eda %>%
+  select(Class_factor, all_of(top6_features)) %>%
+  pivot_longer(cols = -Class_factor, names_to = "Feature", values_to = "Value") %>%
+  mutate(Feature = factor(Feature, levels = top6_features)) %>%
+  ggplot(aes(x = Value, fill = Class_factor, color = Class_factor)) +
+  geom_density(alpha = 0.35, linewidth = 0.55) +
+  facet_wrap(~ Feature, scales = "free", ncol = 3) +
+  coord_cartesian(xlim = c(-15, 10)) +
+  scale_fill_manual(values = c("Genuine" = "#2b6cb0", "Fraud" = "#c53030")) +
+  scale_color_manual(values = c("Genuine" = "#2b6cb0", "Fraud" = "#c53030")) +
+  labs(x = "PCA Component Value", y = "Density", fill = "Class", color = "Class") +
+  theme_minimal(base_size = 9.5) +
+  theme(legend.position = "bottom")
+```
+
+## Evaluation Metrics and Modeling Approach
+
+For a given decision threshold $\tau$, predictions yield True Positives ($\text{TP}$), False Positives ($\text{FP}$), False Negatives ($\text{FN}$), and True Negatives ($\text{TN}$), defining:
+
+$$\text{Precision} = \frac{\text{TP}}{\text{TP} + \text{FP}}, \qquad \text{Recall} = \frac{\text{TP}}{\text{TP} + \text{FN}}, \qquad F_1 = \frac{2 \cdot \text{Precision} \cdot \text{Recall}}{\text{Precision} + \text{Recall}}$$
+
+Because ROC-AUC uses $\text{FPR} = \text{FP}/(\text{FP}+\text{TN})$, a massive denominator of genuine transactions masks thousands of false alerts. **PR-AUC** integrates Precision over Recall directly, focusing strictly on positive-class quality (Saito & Rehmsmeier, 2015). For operational deployment, we also evaluate an asymmetric cost function:
+
+$$\text{Expected Cost}(\tau) = 10 \cdot \text{FN}(\tau) + 1 \cdot \text{FP}(\tau)$$
+
+modeling a fraud desk where an unblocked fraudulent transaction is $10\times$ more costly than an automated verification alert.
+
+Using all 30 predictors (`V1`–`V28`, `log_amount`, `hour_of_day`), we systematically benchmarked **five distinct models across four modeling paradigms**:
+
+1. **Logistic Regression (GLM Baseline):** Linear log-odds model serving as an interpretable parametric benchmark.
+2. **Isolation Forest (`isotree`, Unsupervised Anomaly Detection):** 200 random isolation trees trained *without class labels* on `train_set`, isolating rare outliers by shorter average path lengths. Included to test whether unsupervised outlier detection matches supervised fraud patterns.
+3. **Random Forest (`ranger`, Unweighted):** 250 probability trees (`mtry = 5`, `min.node.size = 5`) capturing high-order non-linear interactions via bagging.
+4. **Class-Weighted Random Forest (`ranger`):** Same ensemble architecture, applying moderated inverse-frequency case weights (`25:1` for fraud vs. genuine) strictly inside `train_set` to test whether upweighting minority instances boosts recall without degrading precision.
+5. **Tuned Gradient Boosted Trees (`xgboost`):** Histogram-based boosted trees (`eta = 0.05`, `subsample = 0.8`, `colsample_bytree = 0.8`, `min_child_weight = 5`) tuned across a 6-configuration grid of tree depth (`max_depth` $\in \{4, 6\}$) and minority class weight (`scale_pos_weight` $\in \{1.0, 10.0, \sqrt{N_{\text{neg}}/N_{\text{pos}}} \approx 24.5\}$) using early stopping directly on validation **`aucpr`**.
+
+---
+
+# Results
+
+## Internal Validation Model Comparison
+
+Table 3 and Figure 5 summarize validation performance across all five models on `val_set` (`r comma(split_summary$Rows[2])` transactions, `r split_summary$Frauds[2]` frauds).
+
+```{r val-table}
+val_results %>%
+  mutate(
+    Threshold = sprintf("%.2f", Threshold),
+    PR_AUC    = sprintf("%.4f", PR_AUC),
+    ROC_AUC   = sprintf("%.4f", ROC_AUC),
+    Precision = sprintf("%.3f", Precision),
+    Recall    = sprintf("%.3f", Recall),
+    F1        = sprintf("%.3f", F1)
+  ) %>%
+  select(Model, Threshold, PR_AUC, ROC_AUC, Precision, Recall, F1, TP, FP, FN) %>%
+  kable(
+    booktabs  = TRUE,
+    col.names = c("Model", "Thresh", "PR-AUC", "ROC-AUC", "Prec", "Rec", "F1", "TP", "FP", "FN"),
+    align     = c("l", rep("r", 9)),
+    caption   = "Validation Set Performance Across All Five Candidate Models"
+  ) %>%
+  kable_styling(latex_options = c("striped", "hold_position", "scale_down")) %>%
+  row_spec(5, bold = TRUE)
+```
+
+```{r val-pr-plot, fig.height=3.8, fig.cap="Validation Precision-Recall curves comparing all five candidate models against the 0.167% prevalence baseline."}
+ggplot(pr_curves_val, aes(x = Recall, y = Precision, color = Model)) +
+  geom_line(linewidth = 0.85) +
+  geom_hline(yintercept = clean_rate, linetype = "dashed", color = "grey50") +
+  scale_color_brewer(palette = "Set1") +
+  labs(x = "Recall (Sensitivity)", y = "Precision (PPV)", color = NULL) +
+  theme_minimal(base_size = 9.5) +
+  theme(legend.position = "bottom", legend.direction = "vertical")
+```
+
+**Key Comparative Insights:**
+
+* **Why PR-AUC Matters (The ROC-AUC Illusion):** Unsupervised **Isolation Forest** achieved a deceptively strong **ROC-AUC of `0.953`**, yet its **PR-AUC was only `0.225`** (`24.2%` precision and recall). Many genuine high-value or unusual purchases look statistically anomalous without being fraudulent; supervised labels are essential to separate malicious patterns from benign outliers.
+* **Non-Linear Ensembles Dominate Linear Models:** Moving from Logistic Regression (`PR-AUC = 0.7119`, `Recall = 52.6%`) to Random Forests jumped PR-AUC by nearly **+13 percentage points** (`0.8408`) and lifted recall above `75%`. Moderated class weighting (`25:1`) in `ranger` nudged F1 from `0.818` to `0.830` (`73` vs. `72` frauds caught, `8` vs. `9` false positives).
+* **Tuned XGBoost Wins Across Every Metric:** XGBoost achieved the highest validation **PR-AUC (`0.8546`)**, **ROC-AUC (`0.985`)**, **Recall (`80.0%`)**, and **F1 (`0.844`)**.
+
+## XGBoost Hyperparameter Grid and Calibration Insights
+
+```{r xgb-grid-table}
+xgb_tuning_df %>%
+  mutate(
+    scale_pos_weight = sprintf("%.1f", scale_pos_weight),
+    Val_PR_AUC       = sprintf("%.4f", Val_PR_AUC),
+    Val_ROC_AUC      = sprintf("%.4f", Val_ROC_AUC),
+    Val_F1_05        = sprintf("%.4f", Val_F1_05)
+  ) %>%
+  kable(
+    booktabs  = TRUE,
+    col.names = c("Max Depth", "scale_pos_weight", "Best Rounds",
+                  "Val PR-AUC", "Val ROC-AUC", "Val F1 (t=0.50)"),
+    align     = rep("r", 6),
+    caption   = "XGBoost Validation Grid Search (Early Stopping on PR-AUC)"
+  ) %>%
+  kable_styling(latex_options = c("striped", "hold_position")) %>%
+  row_spec(1, bold = TRUE)
+```
+
+A noteworthy finding in Table 4 is that **unweighted boosting (`scale_pos_weight = 1.0`) outperformed aggressive class weighting (`10.0` and `24.5`)** in PR-AUC (`0.8546` vs. `0.8056`–`0.8530`) and F1 (`0.844`–`0.849`). Heavy positive-class weights distort log-odds calibration and cause shallow trees (`max_depth = 4`) to overfit minority noise early (stopping at 39–66 rounds). Preserving native probability calibration during training (`scale_pos_weight = 1.0`, `max_depth = 4`, `157` rounds) and tuning the decision threshold afterward proved cleaner and more effective.
+
+## Decision Threshold Calibration (Validation Set)
+
+Sweeping thresholds from `0.02` to `0.95` on `val_set` identified two operational cutoffs frozen before inspecting the hold-out set (Figure 6):
+
+* **F1-Optimal Threshold (`r sprintf("%.2f", thresh_f1)`):** Achieved validation `F1 = ` `r sprintf("%.4f", best_f1_row$F1)` (`Precision = ` `r percent(best_f1_row$Precision, accuracy = 0.1)`, `Recall = ` `r percent(best_f1_row$Recall, accuracy = 0.1)`).
+* **Cost-Optimal 10:1 Threshold (`r sprintf("%.2f", thresh_cost)`):** Maximized fraud capture (`Recall = ` `r percent(best_cost_row$Recall, accuracy = 0.1)`) while keeping false alerts tightly controlled, minimizing $10 \cdot \text{FN} + \text{FP}$.
+
+```{r thresh-plot, fig.height=3.2, fig.cap="XGBoost precision, recall, and F1 trade-off across probability thresholds on the validation set."}
+thresh_sweep %>%
+  select(Threshold, Precision, Recall, F1) %>%
+  pivot_longer(-Threshold, names_to = "Metric", values_to = "Score") %>%
+  ggplot(aes(x = Threshold, y = Score, color = Metric)) +
+  geom_line(linewidth = 0.85) +
+  geom_vline(xintercept = thresh_f1,   linetype = "dashed", color = "#2b6cb0") +
+  geom_vline(xintercept = thresh_cost, linetype = "dotted", color = "#c53030") +
+  scale_color_manual(values = c("Precision" = "#2b6cb0", "Recall" = "#c53030", "F1" = "#2f855a")) +
+  labs(
+    subtitle = sprintf("Dashed = F1-Optimal (%.2f) | Dotted = Cost-Optimal 10:1 (%.2f)",
+                       thresh_f1, thresh_cost),
+    x = "Classification Probability Threshold", y = "Score", color = "Metric"
+  ) +
+  theme_minimal(base_size = 9.5) +
+  theme(legend.position = "bottom")
+```
+
+## Final Hold-Out Evaluation and Feature Importance
+
+With all hyperparameters and thresholds frozen, the winning XGBoost specification (`max_depth = ` `r best_xgb_cfg$max_depth`, `scale_pos_weight = ` `r best_xgb_cfg$scale_pos_weight`, `nrounds = ` `r best_xgb_cfg$best_nrounds`) was refitted on the full 80% development set (`r comma(split_summary$Rows[1] + split_summary$Rows[2])` rows) and evaluated **once** on the locked 20% hold-out `test_set` (`r comma(split_summary$Rows[3])` rows, `r split_summary$Frauds[3]` frauds).
+
+```{r final-table}
+final_test_results %>%
+  mutate(
+    Cost_10_1 = 10L * FN + FP,
+    Threshold = sprintf("%.2f", Threshold),
+    PR_AUC    = sprintf("%.4f", PR_AUC),
+    ROC_AUC   = sprintf("%.4f", ROC_AUC),
+    Precision = sprintf("%.3f", Precision),
+    Recall    = sprintf("%.3f", Recall),
+    F1        = sprintf("%.3f", F1)
+  ) %>%
+  select(Model, Threshold, PR_AUC, ROC_AUC, Precision, Recall, F1, TP, FP, FN, Cost_10_1) %>%
+  kable(
+    booktabs  = TRUE,
+    col.names = c("Operating Point", "Thresh", "PR-AUC", "ROC-AUC",
+                  "Prec", "Rec", "F1", "TP", "FP", "FN", "Cost(10:1)"),
+    align     = c("l", rep("r", 10)),
+    caption   = "Final Locked Hold-Out Test Set Performance (56,746 Transactions, 95 Frauds)"
+  ) %>%
+  kable_styling(latex_options = c("striped", "hold_position", "scale_down")) %>%
+  row_spec(2, bold = TRUE)
+```
+
+```{r imp-and-test-pr, fig.height=3.4, fig.cap="Final XGBoost top-15 gain feature importance (left) and locked hold-out Precision-Recall curve (right)."}
+p_imp <- xgb_imp %>%
+  ggplot(aes(x = reorder(Feature, Gain), y = Gain)) +
+  geom_col(fill = "#2b6cb0") +
+  coord_flip() +
+  labs(title = "Top 15 Features by Gain", x = NULL, y = "Relative Gain") +
+  theme_minimal(base_size = 9)
+
+p_test_pr <- ggplot(pr_curve_test, aes(x = Recall, y = Precision)) +
+  geom_line(color = "#c53030", linewidth = 0.9) +
+  geom_hline(yintercept = clean_rate, linetype = "dashed", color = "grey50") +
+  annotate("point", x = f1_test_row$Recall, y = f1_test_row$Precision,
+           color = "#2b6cb0", size = 2.8) +
+  annotate("point", x = cost_test_row$Recall, y = cost_test_row$Precision,
+           color = "#2f855a", size = 2.8) +
+  labs(
+    title    = sprintf("Hold-Out PR Curve (PR-AUC = %.4f)", f1_test_row$PR_AUC),
+    subtitle = "Blue dot: t = 0.48 (F1-Opt) | Green dot: t = 0.07 (Cost-Opt)",
+    x = "Recall", y = "Precision"
+  ) +
+  theme_minimal(base_size = 9)
+
+gridExtra::grid.arrange(p_imp, p_test_pr, ncol = 2)
+```
+
+**Hold-Out Performance Analysis:**
+
+* **High Precision with Ultra-Low Customer Friction:** At both the default (`0.50`) and validation F1-optimal (`0.48`) thresholds, XGBoost achieves **`r percent(f1_test_row$Precision, accuracy = 0.1)` precision**, **`r percent(f1_test_row$Recall, accuracy = 0.1)` recall**, and **`F1 = ` `r sprintf("%.3f", f1_test_row$F1)`**, flagging only **`r f1_test_row$FP` genuine transactions** out of `r comma(f1_test_row$FP + f1_test_row$TN)` (`r percent(fpr_at_f1, accuracy = 0.001)` false positive rate).
+* **Operational Cost Savings via Calibration:** Shifting to the frozen 10:1 cost-optimal threshold (`0.07`) increases fraud capture from `r f1_test_row$TP` to **`r cost_test_row$TP` out of `r split_summary$Frauds[3]` frauds** (`r percent(cost_test_row$Recall, accuracy = 0.1)` recall) while maintaining `r percent(cost_test_row$Precision, accuracy = 0.1)` precision (`r cost_test_row$FP` false alerts), reducing total 10:1 expected cost from **`r cost_at_f1`** to **`r cost_at_opt`**—demonstrating that threshold calibration generalizes cleanly out-of-sample.
+* **Feature Importance & Generalization Gap:** Gain importance confirms that `r paste(head(xgb_imp$Feature, 4), collapse = ", ")` drive the majority of split gain, closely aligning with our training EDA, while `log_amount` and `hour_of_day` also rank within the top 15 predictors. Hold-out PR-AUC (`r sprintf("%.4f", f1_test_row$PR_AUC)`) is modestly lower than validation PR-AUC (`r sprintf("%.4f", max(val_results$PR_AUC))`), which is expected when evaluating against only 95 rare positive events and reflects honest, leakage-free testing after deduplication.
+
+---
+
+# Conclusion
+
+## Summary and Potential Impact
+
+This capstone delivered a reproducible, leakage-free credit card fraud detection pipeline in R tackling extreme `r percent(clean_rate, accuracy = 0.001)` class imbalance. By removing `r comma(n_dup_total)` duplicate records prior to splitting, engineering domain features (`log_amount`, `hour_of_day`), benchmarking five algorithms across four paradigms, and decoupling probability estimation from threshold calibration, our final **XGBoost** classifier achieved **`r sprintf("%.4f", f1_test_row$PR_AUC)` PR-AUC**, **`r sprintf("%.4f", f1_test_row$ROC_AUC)` ROC-AUC**, and **`r sprintf("%.3f", f1_test_row$F1)` F1** on the locked hold-out set. In a production payment-monitoring workflow, this two-tier threshold design allows issuers to automatically block high-confidence fraud (`t = 0.48`, `96.0%` precision, `0.005%` false positive rate) while routing medium-risk scores (`0.07 <= p < 0.48`) to lightweight SMS/app step-up authentication.
+
+## Limitations
+
+1. **PCA Anonymization:** Because `V1`–`V28` are anonymized principal components, domain-level explainability (such as merchant category, billing country, or card-present vs. e-commerce flags) cannot be audited directly.
+2. **Short 48-Hour Horizon:** Random stratified splits evaluate interpolation within two days rather than multi-month concept drift as fraudsters adapt tactics.
+3. **Single-Transaction Scope:** Without anonymized cardholder IDs, sequential velocity features (e.g., spending spikes over the prior 10 minutes or geographic impossibility) cannot be constructed.
+4. **Static Cost Assumption:** Our `10:1` FN-to-FP penalty treats every missed fraud identically rather than weighting each false negative by its actual EUR `Amount`.
+
+## Future Work
+
+* **Amount-Weighted Loss & Thresholding:** Incorporate transaction-level EUR exposure directly into both custom XGBoost sample weights and threshold optimization (`Cost = Amount * FN + ReviewCost * FP`).
+* **Temporal Backtesting:** Validate on rolling forward-time splits (e.g., training on Day 1 and testing on Day 2) to quantify temporal concept drift.
+* **Probability Calibration & Ensembling:** Apply isotonic regression or Platt scaling on out-of-fold predictions and benchmark blended ensembles of XGBoost, LightGBM, and CatBoost.
+
+---
+
+# References
+
+1. **Dal Pozzolo, A., Caelen, O., Johnson, R. A., & Bontempi, G. (2015).** Calibrating Probability with Undersampling for Unbalanced Classification. *IEEE Symposium Series on Computational Intelligence (SSCI)*, 159–166.
+2. **Machine Learning Group — Université Libre de Bruxelles (ULB).** Credit Card Fraud Detection Dataset. Kaggle (`mlg-ulb/creditcardfraud`) and OpenML Mirror (Dataset ID 1597: `https://www.openml.org/d/1597`).
+3. **Chen, T., & Guestrin, C. (2016).** XGBoost: A Scalable Tree Boosting System. *Proceedings of the 22nd ACM SIGKDD International Conference on Knowledge Discovery and Data Mining*, 785–794.
+4. **Wright, M. N., & Ziegler, A. (2017).** `ranger`: A Fast Implementation of Random Forests for High Dimensional Data in C++ and R. *Journal of Statistical Software*, 77(1), 1–17.
+5. **Liu, F. T., Ting, K. M., & Zhou, Z.-H. (2008).** Isolation Forest. *Eighth IEEE International Conference on Data Mining (ICDM)*, 413–422.
+6. **Saito, T., & Rehmsmeier, M. (2015).** The Precision-Recall Plot Is More Informative than the ROC Plot When Evaluating Binary Classifiers on Imbalanced Datasets. *PLOS ONE*, 10(3), e0118432.
+7. **Grau, J., Grosse, I., & Keilwagen, J. (2015).** PRROC: Computing and Visualizing Precision-Recall and Receiver Operating Characteristic Curves in R. *Bioinformatics*, 31(15), 2595–2597.

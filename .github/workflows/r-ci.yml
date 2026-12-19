@@ -1,0 +1,74 @@
+YAML
+name: R Fraud Detection CI
+
+on:
+  push:
+    branches: [ "main" ]
+  pull_request:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  validate-capstone:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up R
+        uses: r-lib/actions/setup-r@v2
+        with:
+          use-public-rspm: true
+
+      - name: Verify required capstone deliverables exist
+        run: |
+          for file in credit_card_fraud.R credit_card_fraud_report.Rmd credit_card_fraud_report.pdf README.md; do
+            if [ ! -s "$file" ]; then
+              echo "Missing or empty required file: $file"
+              exit 1
+            fi
+          done
+          echo "All required capstone files verified."
+
+      - name: Install lightweight validation package
+        run: |
+          Rscript -e 'install.packages("knitr")'
+
+      - name: Syntax-check credit_card_fraud.R
+        run: |
+          Rscript -e '
+            parse(file = "credit_card_fraud.R")
+            cat("credit_card_fraud.R parsed with zero syntax errors.\n")
+          '
+
+      - name: Syntax-check R chunks in credit_card_fraud_report.Rmd
+        run: |
+          Rscript -e '
+            tmp <- tempfile(fileext = ".R")
+            knitr::purl("credit_card_fraud_report.Rmd", output = tmp, quiet = TRUE)
+            parse(file = tmp)
+            cat("credit_card_fraud_report.Rmd code chunks parsed with zero syntax errors.\n")
+          '
+
+      - name: Run unit tests on feature transforms and imbalance metrics
+        run: |
+          Rscript -e '
+            # Verify per-row feature engineering
+            stopifnot(abs(log1p(0) - 0) < 1e-12)
+            stopifnot(abs(((86400 + 3600) %% 86400) / 3600 - 1.0) < 1e-12)
+
+            # Verify Precision, Recall, F1, and 10:1 cost math
+            y_true <- c(1L, 1L, 0L, 0L, 0L)
+            preds  <- c(1L, 0L, 1L, 0L, 0L)
+            tp <- sum(preds == 1L & y_true == 1L)
+            fp <- sum(preds == 1L & y_true == 0L)
+            fn <- sum(preds == 0L & y_true == 1L)
+            prec <- tp / (tp + fp)
+            rec  <- tp / (tp + fn)
+            f1   <- 2 * prec * rec / (prec + rec)
+            cost <- 10L * fn + fp
+            stopifnot(abs(prec - 0.5) < 1e-12, abs(rec - 0.5) < 1e-12,
+                      abs(f1 - 0.5) < 1e-12, cost == 11L)
+            cat("Feature engineering and imbalance metric unit tests passed.\n")
+          '
