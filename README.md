@@ -125,12 +125,17 @@ graph TD
 ├── .github/
 │   └── workflows/
 │       └── r-ci.yml                   # GitHub Actions CI/CD Pipeline
-├── .gitignore                         # Excludes raw OpenML CSV/ARFF (~144 MB) & .rds caches
+├── .gitignore                         # Excludes raw OpenML CSV/ARFF (~144 MB), .rds & logs
 ├── Capstone Project.Rproj             # RStudio Project configuration file
-├── README.md                          # Project documentation, metrics & pipeline overview
+├── LICENSE                            # MIT License
+├── README.md                          # Project documentation, metrics & visual proof
 ├── credit_card_fraud.R                # End-to-end R script: download, EDA, 5 models & hold-out eval
 ├── credit_card_fraud_report.Rmd       # R Markdown source for the capstone report
-└── credit_card_fraud_report.pdf       # Knitted 10-page PDF capstone report
+├── credit_card_fraud_report.pdf       # Knitted 10-page PDF capstone report
+├── demo1.png                          # RStudio execution, PDF knit & validation PR curves
+├── demo2.png                          # Top 6 PCA feature separability (training EDA)
+├── demo3.png                          # XGBoost threshold calibration trade-off curve
+└── demo4.png                          # Final XGBoost top-15 feature importance by gain
 ```
 
 *(Note: Raw OpenML `.arff`/`.csv` files (~144 MB) and local `.rds` caches are intentionally excluded via `.gitignore`; running `credit_card_fraud.R` downloads and reconstructs them automatically.)*
@@ -172,4 +177,4 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 
 **Hamed Payanda**
 - **GitHub:** [@HAMED-PAYANDA](https://github.com/HAMED-PAYANDA)
-- Completed as the Capstone Project for the **HarvardX Data Science Professional Certificate (`PH125.9x`)**.
+- Developed in fulfillment of the Capstone Project requirement for the **HarvardX Data Science Professional Certificate (`PH125.9x`)**.
