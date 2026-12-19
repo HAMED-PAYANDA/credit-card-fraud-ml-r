@@ -1,11 +1,13 @@
-YAML
+cat << 'EOF' > .github/workflows/r-ci.yml
 name: R Fraud Detection CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches:
+      - main
   pull_request:
-    branches: [ "main" ]
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
@@ -54,11 +56,8 @@ jobs:
       - name: Run unit tests on feature transforms and imbalance metrics
         run: |
           Rscript -e '
-            # Verify per-row feature engineering
             stopifnot(abs(log1p(0) - 0) < 1e-12)
             stopifnot(abs(((86400 + 3600) %% 86400) / 3600 - 1.0) < 1e-12)
-
-            # Verify Precision, Recall, F1, and 10:1 cost math
             y_true <- c(1L, 1L, 0L, 0L, 0L)
             preds  <- c(1L, 0L, 1L, 0L, 0L)
             tp <- sum(preds == 1L & y_true == 1L)
@@ -72,3 +71,4 @@ jobs:
                       abs(f1 - 0.5) < 1e-12, cost == 11L)
             cat("Feature engineering and imbalance metric unit tests passed.\n")
           '
+EOF
