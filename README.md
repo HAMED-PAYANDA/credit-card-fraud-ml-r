@@ -10,7 +10,7 @@
 ![ranger](https://img.shields.io/badge/Ensemble-ranger_Random_Forest-0466C8?style=flat)
 ![isotree](https://img.shields.io/badge/Anomaly-Isolation_Forest-6B46C1?style=flat)
 ![caret](https://img.shields.io/badge/ML-caret-013243?style=flat)
-![Dataset](https://img.shields.io/badge/Dataset-ULB_%2F_OpenML_1597-ff69b4?style=flat
+![Dataset](https://img.shields.io/badge/Dataset-ULB_%2F_OpenML_1597-ff69b4?style=flat)
 ![R Markdown](https://img.shields.io/badge/Report-R_Markdown_%2F_LaTeX-008080?style=flat&logo=latex&logoColor=white)
 ![Hold-Out PR-AUC](https://img.shields.io/badge/Hold--Out_PR--AUC-0.7963-brightgreen?style=flat)
 ![Hold-Out ROC-AUC](https://img.shields.io/badge/Hold--Out_ROC--AUC-0.9689-brightgreen?style=flat)
